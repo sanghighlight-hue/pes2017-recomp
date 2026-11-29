@@ -38,50 +38,56 @@ jobs:
 
       - name: Disable LSE Atomics & ARMv8.2 check
         run: |
-          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/PES_ARMV82 ON/PES_ARMV82 OFF/g' {} +
-          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a+fp16+dotprod/-march=armv8-a -mno-outline-atomics/g' {} +
-          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics/g' {} +
-          find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"atomics"/"neon"/g' {} +
-          find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
-          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
+          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/PES_ARMV82 ON/PES_ARMV82 OFF/g' {} +
+          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a+fp16+dotprod/-march=armv8-a -mno-outline-atomics/g' {} +
+          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics/g' {} +
+          find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"atomics"/"neon"/g' {} +
+          find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
+          find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
 
-      - name: Inspect repo & Recompile default.xex into ppc/
+      - name: Recompile default.xex & Generate ppc sources
         run: |
-          echo "=== REPO FILES ==="
-          find . -maxdepth 3 -not -path '*/.*'
-          echo "=== TOML CONTENT ==="
-          TOML_FILE=$(find . -maxdepth 3 -type f -iname "*.toml" | head -n 1)
-          cat "$TOML_FILE" || true
+          echo "=== KEY SCRIPTS & CONFIGS ==="
+          find . -maxdepth 3 -not -path '*/third_party/*' -not -path '*/.*' \( -name "*.py" -o -name "*.sh" -o -name "*.toml" -o -name "README*" \)
+          echo "=== README ==="
+          cat README.md || true
+          echo "=== CMAKELISTS (1-180) ==="
+          sed -n '1,180p' CMakeLists.txt || true
 
           # Build XenonRecomp
           RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
-          if [ -n "$RECOMP_DIR" ]; then
-            cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
-              -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_C_COMPILER=clang \
-              -DCMAKE_CXX_COMPILER=clang++ \
-              -DCMAKE_C_FLAGS="-Wno-error -Wno-format" \
-              -DCMAKE_CXX_FLAGS="-Wno-error -Wno-format"
-            cmake --build build-recomp
-          fi
+          cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_FLAGS="-Wno-error -Wno-format" \
+            -DCMAKE_CXX_FLAGS="-Wno-error -Wno-format"
+          cmake --build build-recomp
+          RECOMP_BIN=$(find "$(pwd)/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
 
-          # Chạy script sinh code đi kèm repo (nếu có) hoặc chạy XenonRecomp
+          # Chạy XenonRecomp với tất cả file .toml tìm thấy (loại trừ third_party)
           mkdir -p ppc
-          GEN_SCRIPT=$(find . -maxdepth 3 -type f \( -iname "*recomp*.py" -o -iname "*gen*.py" -o -iname "*stub*.py" \) | head -n 1)
-          if [ -n "$GEN_SCRIPT" ]; then
-            echo "Running repo script: $GEN_SCRIPT"
-            python3 "$GEN_SCRIPT" default.xex || python3 "$GEN_SCRIPT" || true
-          fi
-
-          if [ ! -f "ppc/ppc_func_mapping.cpp" ] && [ -n "$TOML_FILE" ]; then
-            TOML_DIR=$(dirname "$TOML_FILE")
+          for TOML in $(find . -maxdepth 3 -not -path '*/third_party/*' -type f -iname "*.toml"); do
+            echo "=== PROCESSING TOML: $TOML ==="
+            cat "$TOML"
+            TOML_DIR=$(dirname "$TOML")
             cp -f default.xex "$TOML_DIR/default.xex" || true
-            RECOMP_BIN=$(find "$(pwd)/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
-            (cd "$TOML_DIR" && "$RECOMP_BIN" "$(basename "$TOML_FILE")")
-          fi
+            sed -i -E 's|^([a-zA-Z0-9_]*path[a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*".*default\.xex"|\1 = "default.xex"|g' "$TOML"
+            (cd "$TOML_DIR" && "$RECOMP_BIN" "$(basename "$TOML")") || true
+          done
 
-          echo "=== PPC FOLDER CONTENT ==="
-          ls -la ppc/
+          # Tìm và gom file nếu bị xuất sang thư mục khác
+          find . -maxdepth 3 -name "ppc_func_mapping.cpp" -exec cp -n {} ppc/ \; || true
+          find . -maxdepth 3 -name "stubs_generated.cpp" -exec cp -n {} ppc/ \; || true
+
+          # Chạy script tạo stub nếu có trong tools/ hoặc gốc
+          for PY in $(find . -maxdepth 3 -not -path '*/third_party/*' -type f \( -iname "*stub*" -o -iname "*recomp*" -o -iname "*gen*" \)); do
+            echo "Trying script: $PY"
+            python3 "$PY" || true
+          done
+
+          echo "=== CHECK PPC FILES ==="
+          ls -la ppc/ | head -n 40
 
       - name: Build Android APK
         run: |
