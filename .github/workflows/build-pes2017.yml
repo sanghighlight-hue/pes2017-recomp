@@ -26,10 +26,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Android NDK & CMake
+      - name: Install Android NDK 28 & CMake
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Download default.xex from Release
         run: |
@@ -49,8 +49,6 @@ jobs:
         run: |
           RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
           TOML_FILE=$(find . -maxdepth 3 -type f -iname "*.toml" | head -n 1)
-          echo "Found RECOMP_DIR: $RECOMP_DIR"
-          echo "Found TOML_FILE: $TOML_FILE"
           if [ -n "$RECOMP_DIR" ] && [ -f "default.xex" ] && [ -n "$TOML_FILE" ]; then
             sed -i 's|file_path = .*|file_path = "default.xex"|g' "$TOML_FILE"
             cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
@@ -70,7 +68,7 @@ jobs:
           GRADLEW_DIR=$(dirname "$GRADLEW_PATH")
           cd "$GRADLEW_DIR"
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
