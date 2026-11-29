@@ -55,14 +55,20 @@ jobs:
           sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive /g' build.sh || true
           python3 -c '
           import glob, re
-          for f in glob.glob("android/**/*.kt", recursive=True) + glob.glob("android/**/*.java", recursive=True) + glob.glob("android/**/*.cpp", recursive=True):
-              txt = open(f, errors="ignore").read()
-              if "lacks LSE" in txt or "hasLse" in txt or "supportsLse" in txt or "isLseSupported" in txt:
-                  txt = re.sub(r"fun\s+\w*Lse\w*\s*\([^)]*\)\s*:\s*Boolean\s*\{[^}]*\}", "fun hasLse(): Boolean { return true }", txt)
-                  txt = txt.replace("!hasLse()", "false").replace("!supportsLse()", "false").replace("!isLseSupported()", "false")
-                  txt = txt.replace("if (!lseSupported)", "if (false)").replace("if (!hasLse)", "if (false)")
-                  open(f, "w").write(txt)
-                  print("Patched LSE check in:", f)
+          for f in glob.glob("android/**/*.*", recursive=True):
+              try:
+                  txt = open(f).read()
+              except Exception:
+                  continue
+              if "lacks LSE atomics" in txt:
+                  print("FOUND IN:", f)
+                  lines = txt.splitlines()
+                  for i, line in enumerate(lines):
+                      if "lacks LSE atomics" in line:
+                          for j in range(max(0, i-10), i+1):
+                              if "if (" in lines[j] or "if(" in lines[j]:
+                                  lines[j] = re.sub(r"if\s*\([^)]+\)", "if (false)", lines[j], count=1)
+                  open(f, "w").write("\n".join(lines) + "\n")
           '
 
       - name: Restore cached libpes17.so
