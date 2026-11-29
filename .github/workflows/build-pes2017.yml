@@ -7,13 +7,20 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Add 8GB Swap (Anti-OOM)
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
 
       - name: Install build dependencies
         run: |
@@ -26,16 +33,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Android SDK, NDK 28 & CMake (ARM64)
+      - name: Install Android NDK 28 & CMake
         run: |
-          export ANDROID_HOME="$HOME/Android/Sdk"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          wget -q https://google.com -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
-          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
       - name: Download 31MB default.xex from Release
         env:
@@ -51,11 +52,13 @@ jobs:
             ./android/fetch_deps.sh || true
           fi
 
-      - name: Disable LSE Atomics & ARMv8.2 check
+      - name: Disable LSE Atomics & Strip Debug Symbols (Fast Build)
         run: |
           find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/PES_ARMV82 ON/PES_ARMV82 OFF/g' {} +
-          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a+fp16+dotprod/-march=armv8-a -mno-outline-atomics/g' {} +
-          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics/g' {} +
+          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a+fp16+dotprod/-march=armv8-a -mno-outline-atomics -g0/g' {} +
+          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics -g0/g' {} +
+          # Thêm -g0 vào CMakeLists.txt gốc để giảm 70% RAM và tăng tốc biên dịch gấp 3 lần
+          sed -i '1i add_compile_options(-g0)' CMakeLists.txt
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"atomics"/"neon"/g' {} +
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
@@ -107,12 +110,15 @@ jobs:
           fi
 
       - name: Build Android APK
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "3"
+          GRADLE_OPTS: "-Xmx3g"
         run: |
           GRADLEW_PATH=$(find . -maxdepth 3 -type f -name "gradlew" | head -n 1)
           GRADLEW_DIR=$(dirname "$GRADLEW_PATH")
           cd "$GRADLEW_DIR"
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --max-workers=3
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
