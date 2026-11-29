@@ -37,8 +37,6 @@ jobs:
         run: |
           mkdir -p pes
           gh release download V1.0 -p "*default.xex*" -D pes/ --clobber || wget -O pes/default.xex "https://github.com"
-          ls -lh pes/default.xex
-          python3 -c 'print("Header:", open("pes/default.xex","rb").read(16))'
 
       - name: Fetch Android dependencies
         run: |
@@ -89,15 +87,23 @@ jobs:
             python3 tools/trim_switch_tables.py || true
           fi
 
-          # 4. Chạy XenonRecomp
+          # 4. Chạy XenonRecomp (dịch 100% ra C++)
           sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/pes/default.xex\"|g" "$MAIN_TOML"
           sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$MAIN_TOML"
 
           (cd "$TOML_DIR" && "$RECOMP_BIN" "$TOML_NAME" "$CTX_FILE")
 
-          # 5. Sinh kernel stubs
+          # 5. Sinh kernel_imports.txt và stubs_generated.cpp
+          if [ -f "tools/xexinfo.py" ]; then
+            python3 tools/xexinfo.py "$ROOT_DIR/pes/default.xex" > "$ROOT_DIR/ppc/kernel_imports.txt" || true
+          fi
+          # Nếu xexinfo.py xuất cả thông tin header, lọc riêng tên hàm import (bắt đầu bằng chữ/gạch dưới)
           if [ -f "tools/gen_kernel_stubs.py" ]; then
-            python3 tools/gen_kernel_stubs.py
+            python3 tools/gen_kernel_stubs.py || {
+              grep -oE '^[A-Za-z_][A-Za-z0-9_]+' "$ROOT_DIR/ppc/kernel_imports.txt" > "$ROOT_DIR/ppc/kernel_imports_clean.txt" || true
+              mv "$ROOT_DIR/ppc/kernel_imports_clean.txt" "$ROOT_DIR/ppc/kernel_imports.txt"
+              python3 tools/gen_kernel_stubs.py
+            }
           fi
 
       - name: Build Android APK
