@@ -18,7 +18,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang lld python3 wget
+          sudo apt-get install -y cmake ninja-build clang lld python3 wget curl unzip git
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -34,7 +34,13 @@ jobs:
       - name: Download default.xex from Release
         run: |
           wget -O default.xex "https://github.com"
-          ls -lh default.xex
+
+      - name: Fetch Android dependencies (if script exists)
+        run: |
+          if [ -f "android/fetch_deps.sh" ]; then
+            chmod +x android/fetch_deps.sh
+            ./android/fetch_deps.sh || true
+          fi
 
       - name: Disable LSE Atomics & ARMv8.2 check
         run: |
@@ -50,7 +56,6 @@ jobs:
           ROOT_DIR=$(pwd)
           mkdir -p "$ROOT_DIR/ppc"
 
-          # 1. Build XenonRecomp
           RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
           cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -61,27 +66,19 @@ jobs:
           cmake --build build-recomp
           RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
 
-          # 2. Sửa trực tiếp file TOML gốc ngay tại thư mục config/ để giữ nguyên đường dẫn tương đối
           MAIN_TOML=$(grep -rl "out_directory_path" config/ . --include="*.toml" --exclude-dir="third_party" | head -n 1)
-          echo "Selected MAIN_TOML: $MAIN_TOML"
-
+          TOML_DIR=$(dirname "$MAIN_TOML")
+          TOML_NAME=$(basename "$MAIN_TOML")
           CTX_FILE=$(find "$ROOT_DIR" -name "ppc_context.h" | head -n 1)
-          echo "Using ppc_context.h: $CTX_FILE"
 
           sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/default.xex\"|g" "$MAIN_TOML"
           sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$MAIN_TOML"
 
-          echo "=== TOML HEADER ==="
-          head -n 25 "$MAIN_TOML"
-          "$RECOMP_BIN" "$MAIN_TOML" "$CTX_FILE"
+          (cd "$TOML_DIR" && "$RECOMP_BIN" "$TOML_NAME" "$CTX_FILE")
 
-          # 3. Chạy gen_kernel_stubs.py
           if [ -f "tools/gen_kernel_stubs.py" ]; then
             python3 tools/gen_kernel_stubs.py
           fi
-
-          echo "=== CHECK PPC FOLDER ==="
-          ls -lh "$ROOT_DIR/ppc/" | head -n 30
 
       - name: Build Android APK
         run: |
