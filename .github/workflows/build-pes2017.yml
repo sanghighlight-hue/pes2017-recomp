@@ -43,14 +43,19 @@ jobs:
           find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics/g' {} +
           find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"atomics"/"neon"/g' {} +
           find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
-          find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
+          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
 
-      - name: Build XenonRecomp & Recompile default.xex
+      - name: Inspect repo & Recompile default.xex into ppc/
         run: |
-          RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
+          echo "=== REPO FILES ==="
+          find . -maxdepth 3 -not -path '*/.*'
+          echo "=== TOML CONTENT ==="
           TOML_FILE=$(find . -maxdepth 3 -type f -iname "*.toml" | head -n 1)
-          if [ -n "$RECOMP_DIR" ] && [ -f "default.xex" ] && [ -n "$TOML_FILE" ]; then
-            sed -i 's|file_path = .*|file_path = "default.xex"|g' "$TOML_FILE"
+          cat "$TOML_FILE" || true
+
+          # Build XenonRecomp
+          RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
+          if [ -n "$RECOMP_DIR" ]; then
             cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_C_COMPILER=clang \
@@ -58,9 +63,25 @@ jobs:
               -DCMAKE_C_FLAGS="-Wno-error -Wno-format" \
               -DCMAKE_CXX_FLAGS="-Wno-error -Wno-format"
             cmake --build build-recomp
-            RECOMP_BIN=$(find build-recomp -type f -executable -iname "*XenonRecomp*" | head -n 1)
-            "$RECOMP_BIN" "$TOML_FILE"
           fi
+
+          # Chạy script sinh code đi kèm repo (nếu có) hoặc chạy XenonRecomp
+          mkdir -p ppc
+          GEN_SCRIPT=$(find . -maxdepth 3 -type f \( -iname "*recomp*.py" -o -iname "*gen*.py" -o -iname "*stub*.py" \) | head -n 1)
+          if [ -n "$GEN_SCRIPT" ]; then
+            echo "Running repo script: $GEN_SCRIPT"
+            python3 "$GEN_SCRIPT" default.xex || python3 "$GEN_SCRIPT" || true
+          fi
+
+          if [ ! -f "ppc/ppc_func_mapping.cpp" ] && [ -n "$TOML_FILE" ]; then
+            TOML_DIR=$(dirname "$TOML_FILE")
+            cp -f default.xex "$TOML_DIR/default.xex" || true
+            RECOMP_BIN=$(find "$(pwd)/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
+            (cd "$TOML_DIR" && "$RECOMP_BIN" "$(basename "$TOML_FILE")")
+          fi
+
+          echo "=== PPC FOLDER CONTENT ==="
+          ls -la ppc/
 
       - name: Build Android APK
         run: |
