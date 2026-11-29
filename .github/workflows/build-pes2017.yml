@@ -45,7 +45,7 @@ jobs:
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
 
-      - name: Build XenonRecomp & Generate ppc files
+      - name: Build XenonRecomp & Generate ppc_func_mapping.cpp
         run: |
           ROOT_DIR=$(pwd)
           mkdir -p "$ROOT_DIR/ppc"
@@ -61,26 +61,30 @@ jobs:
           cmake --build build-recomp
           RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
 
-          # 2. Chạy XenonRecomp từ thư mục gốc với file .toml
-          for TOML in $(find . -maxdepth 3 -not -path '*/third_party/*' -type f -iname "*.toml"); do
-            echo "=== RUNNING TOML: $TOML ==="
+          # 2. Tìm ppc_context.h và cấu hình lại file .toml cho chuẩn xác
+          CTX_FILE=$(find "$ROOT_DIR" -not -path '*/third_party/*' -name "ppc_context.h" | head -n 1)
+          echo "Found ppc_context.h at: $CTX_FILE"
+
+          for TOML in $(find "$ROOT_DIR" -maxdepth 3 -not -path '*/third_party/*' -type f -iname "*.toml"); do
+            echo "=== ORIGINAL TOML: $TOML ==="
             cat "$TOML"
-            TOML_DIR=$(dirname "$TOML")
-            cp -f "$ROOT_DIR/default.xex" "$TOML_DIR/default.xex" || true
-            "$RECOMP_BIN" "$TOML" || (cd "$TOML_DIR" && "$RECOMP_BIN" "$(basename "$TOML")") || true
+            cp "$TOML" "$ROOT_DIR/custom_recomp.toml"
+            sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/default.xex\"|g" "$ROOT_DIR/custom_recomp.toml"
+            sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$ROOT_DIR/custom_recomp.toml"
+            if [ -n "$CTX_FILE" ]; then
+              sed -i -E "s|^ppc_context_header_path[[:space:]]*=.*|ppc_context_header_path = \"$CTX_FILE\"|g" "$ROOT_DIR/custom_recomp.toml"
+            fi
+            echo "=== RUNNING XENONRECOMP ==="
+            "$RECOMP_BIN" "$ROOT_DIR/custom_recomp.toml" || true
           done
 
-          # Gom toàn bộ file .cpp/.h được XenonRecomp sinh ra về thư mục ppc/ ở gốc
-          find . -not -path '*/third_party/*' -not -path './ppc/*' \( -name "ppc_*.cpp" -o -name "ppc_*.h" \) -exec cp -f {} "$ROOT_DIR/ppc/" \;
-
-          # 3. Sinh file stubs_generated.cpp bằng script chính thức của repo
+          # 3. Sinh file stubs_generated.cpp
           if [ -f "tools/gen_kernel_stubs.py" ]; then
             python3 tools/gen_kernel_stubs.py > "$ROOT_DIR/ppc/stubs_generated.cpp" || python3 tools/gen_kernel_stubs.py || true
           fi
-          find . -not -path '*/third_party/*' -not -path './ppc/*' -name "stubs_generated.cpp" -exec cp -f {} "$ROOT_DIR/ppc/" \;
 
-          echo "=== PPC DIRECTORY RESULT ==="
-          ls -la "$ROOT_DIR/ppc/" | head -n 30
+          echo "=== CHECK PPC FOLDER ==="
+          ls -lh "$ROOT_DIR/ppc/" | head -n 30
 
       - name: Build Android APK
         run: |
