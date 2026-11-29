@@ -49,26 +49,20 @@ jobs:
           curl -fL -A "Mozilla/5.0" "${{ inputs.xex_url }}" -o ../GAME/default.xex
           head -c 4 ../GAME/default.xex | grep -q "XEX2" || (echo "Loi: Khong tai duoc file XEX2 chuan!" && exit 1)
 
-      - name: Patch No-LSE & Bypass LSE CPU Check
+      - name: Patch No-LSE & Bypass NativeBridge CPU Check
         run: |
-          grep -rlE "armv8\.2-a|\+lse|ARMV82" . | xargs -r sed -i 's/armv8\.2-a/armv8-a/g; s/+lse//g; s/ON)/OFF)/g'
+          grep -rlE "armv8\.2-a|\+lse|ARMV82" . | xargs -r sed -i 's/armv8\.2-a/armv8-a/g; s/+fp16+dotprod//g; s/+lse//g; s/ON)/OFF)/g'
           sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive /g' build.sh || true
           python3 -c '
           import glob, re
-          for f in glob.glob("android/**/*.*", recursive=True):
-              try:
-                  txt = open(f).read()
-              except Exception:
-                  continue
-              if "lacks LSE atomics" in txt:
-                  print("FOUND IN:", f)
-                  lines = txt.splitlines()
-                  for i, line in enumerate(lines):
-                      if "lacks LSE atomics" in line:
-                          for j in range(max(0, i-10), i+1):
-                              if "if (" in lines[j] or "if(" in lines[j]:
-                                  lines[j] = re.sub(r"if\s*\([^)]+\)", "if (false)", lines[j], count=1)
-                  open(f, "w").write("\n".join(lines) + "\n")
+          for f in glob.glob("android/**/NativeBridge.kt", recursive=True):
+              txt = open(f).read()
+              # Thay the kiem tra /proc/cpuinfo trong NativeBridge.kt de luon nap thang libpes17
+              txt = re.sub(r"if\s*\(\s*!hasLse\w*\s*\)\s*\{[^}]*return\s+false\s*\}", "", txt, flags=re.S)
+              txt = re.sub(r"val\s+missing\s*=.*", "val missing = emptyList<String>()", txt)
+              txt = txt.replace("lacks LSE atomics", "BYPASSED_LSE_CHECK")
+              open(f, "w").write(txt)
+              print("Patched NativeBridge.kt:", f)
           '
 
       - name: Restore cached libpes17.so
