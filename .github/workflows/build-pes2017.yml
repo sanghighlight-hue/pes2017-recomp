@@ -31,9 +31,11 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
-      - name: Download default.xex from Release
+      - name: Download default.xex into pes/
         run: |
-          wget -O default.xex "https://github.com"
+          mkdir -p pes
+          wget -O pes/default.xex "https://github.com"
+          cp pes/default.xex default.xex
 
       - name: Fetch Android dependencies
         run: |
@@ -51,10 +53,13 @@ jobs:
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
 
-      - name: Build XenonRecomp & Recompile default.xex
+      - name: Extract default.pe & Recompile default.xex
         run: |
           ROOT_DIR=$(pwd)
-          mkdir -p "$ROOT_DIR/ppc"
+          mkdir -p "$ROOT_DIR/ppc" "$ROOT_DIR/pes"
+
+          echo "=== TOOLS/TITLE.PY ==="
+          cat tools/title.py || true
 
           # 1. Build XenonRecomp & XenonAnalyse
           RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
@@ -68,30 +73,33 @@ jobs:
           RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
           ANALYSE_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonAnalyse*" | head -n 1)
 
-          # 2. Sinh file switch table (pes_switch_tables.toml) bằng XenonAnalyse + trim_switch_tables.py
+          # 2. Chạy script giải nén XEX -> PE của repo
+          for SCRIPT in tools/xexdump.py tools/xexinfo.py tools/fetch_asset.py; do
+            if [ -f "$SCRIPT" ]; then
+              python3 "$SCRIPT" "$ROOT_DIR/pes/default.xex" || python3 "$SCRIPT" || true
+            fi
+          done
+
+          # 3. Sinh switch tables bằng XenonAnalyse + trim_switch_tables.py
           MAIN_TOML=$(grep -rl "out_directory_path" config/ . --include="*.toml" --exclude-dir="third_party" | head -n 1)
           TOML_DIR=$(dirname "$MAIN_TOML")
           TOML_NAME=$(basename "$MAIN_TOML")
           CTX_FILE=$(find "$ROOT_DIR" -name "ppc_context.h" | head -n 1)
 
           if [ -n "$ANALYSE_BIN" ]; then
-            "$ANALYSE_BIN" "$ROOT_DIR/default.xex" "$TOML_DIR/pes_switch_tables.toml" || true
+            "$ANALYSE_BIN" "$ROOT_DIR/pes/default.xex" "$TOML_DIR/pes_switch_tables.toml" || true
           fi
           if [ -f "tools/trim_switch_tables.py" ]; then
             python3 tools/trim_switch_tables.py || true
           fi
-          # Đảm bảo file switch table tồn tại trong TOML_DIR
-          if [ ! -f "$TOML_DIR/pes_switch_tables.toml" ]; then
-            echo "switch = []" > "$TOML_DIR/pes_switch_tables.toml"
-          fi
 
-          # 3. Chạy XenonRecomp
-          sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/default.xex\"|g" "$MAIN_TOML"
+          # 4. Chạy XenonRecomp
+          sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/pes/default.xex\"|g" "$MAIN_TOML"
           sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$MAIN_TOML"
 
           (cd "$TOML_DIR" && "$RECOMP_BIN" "$TOML_NAME" "$CTX_FILE")
 
-          # 4. Sinh kernel stubs
+          # 5. Sinh kernel stubs
           if [ -f "tools/gen_kernel_stubs.py" ]; then
             python3 tools/gen_kernel_stubs.py
           fi
