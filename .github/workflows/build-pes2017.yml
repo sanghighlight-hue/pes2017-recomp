@@ -61,25 +61,19 @@ jobs:
           cmake --build build-recomp
           RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
 
-          # 2. Tìm đúng file .toml chính (bỏ qua file switch/extra)
-          echo "=== CONFIG FILES ==="
-          ls -la config/ || true
+          # 2. Sửa trực tiếp file TOML gốc ngay tại thư mục config/ để giữ nguyên đường dẫn tương đối
           MAIN_TOML=$(grep -rl "out_directory_path" config/ . --include="*.toml" --exclude-dir="third_party" | head -n 1)
           echo "Selected MAIN_TOML: $MAIN_TOML"
 
-          # Tìm ppc_context.h
           CTX_FILE=$(find "$ROOT_DIR" -name "ppc_context.h" | head -n 1)
           echo "Using ppc_context.h: $CTX_FILE"
 
-          # Cập nhật đường dẫn trong file TOML chính và chạy XenonRecomp
-          cp "$MAIN_TOML" "$ROOT_DIR/custom_recomp.toml"
-          sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/default.xex\"|g" "$ROOT_DIR/custom_recomp.toml"
-          sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$ROOT_DIR/custom_recomp.toml"
-          sed -i -E "s|switch_table_file_path[[:space:]]*=[[:space:]]*\"([^\"]+)\"|switch_table_file_path = \"$ROOT_DIR/config/\1\"|g" "$ROOT_DIR/custom_recomp.toml"
-          sed -i "s|$ROOT_DIR/config/config/|$ROOT_DIR/config/|g" "$ROOT_DIR/custom_recomp.toml"
+          sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/default.xex\"|g" "$MAIN_TOML"
+          sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$MAIN_TOML"
 
-          cat "$ROOT_DIR/custom_recomp.toml" | head -n 30
-          "$RECOMP_BIN" "$ROOT_DIR/custom_recomp.toml" "$CTX_FILE"
+          echo "=== TOML HEADER ==="
+          head -n 25 "$MAIN_TOML"
+          "$RECOMP_BIN" "$MAIN_TOML" "$CTX_FILE"
 
           # 3. Chạy gen_kernel_stubs.py
           if [ -f "tools/gen_kernel_stubs.py" ]; then
