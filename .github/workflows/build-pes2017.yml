@@ -49,10 +49,21 @@ jobs:
           curl -fL -A "Mozilla/5.0" "${{ inputs.xex_url }}" -o ../GAME/default.xex
           head -c 4 ../GAME/default.xex | grep -q "XEX2" || (echo "Loi: Khong tai duoc file XEX2 chuan!" && exit 1)
 
-      - name: Patch No-LSE flags
+      - name: Patch No-LSE & Bypass LSE CPU Check
         run: |
           grep -rlE "armv8\.2-a|\+lse|ARMV82" . | xargs -r sed -i 's/armv8\.2-a/armv8-a/g; s/+lse//g; s/ON)/OFF)/g'
           sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive /g' build.sh || true
+          python3 -c '
+          import glob, re
+          for f in glob.glob("android/**/*.kt", recursive=True) + glob.glob("android/**/*.java", recursive=True) + glob.glob("android/**/*.cpp", recursive=True):
+              txt = open(f, errors="ignore").read()
+              if "lacks LSE" in txt or "hasLse" in txt or "supportsLse" in txt or "isLseSupported" in txt:
+                  txt = re.sub(r"fun\s+\w*Lse\w*\s*\([^)]*\)\s*:\s*Boolean\s*\{[^}]*\}", "fun hasLse(): Boolean { return true }", txt)
+                  txt = txt.replace("!hasLse()", "false").replace("!supportsLse()", "false").replace("!isLseSupported()", "false")
+                  txt = txt.replace("if (!lseSupported)", "if (false)").replace("if (!hasLse)", "if (false)")
+                  open(f, "w").write(txt)
+                  print("Patched LSE check in:", f)
+          '
 
       - name: Restore cached libpes17.so
         id: cache-so
