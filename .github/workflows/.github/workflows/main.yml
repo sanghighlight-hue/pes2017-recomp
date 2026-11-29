@@ -1,0 +1,67 @@
+name: Build PES 2017 Android (No LSE)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang lld python3
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Install Android NDK & CMake
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Disable LSE Atomics & ARMv8.2 check
+        run: |
+          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/PES_ARMV82 ON/PES_ARMV82 OFF/g' {} +
+          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a+fp16+dotprod/-march=armv8-a -mno-outline-atomics/g' {} +
+          find . -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics/g' {} +
+          find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"atomics"/"neon"/g' {} +
+          find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
+          find . -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
+
+      - name: Build XenonRecomp & Recompile default.xex
+        run: |
+          RECOMP_DIR=$(find . -maxdepth 2 -type d -iname "*XenonRecomp*" | head -n 1)
+          XEX_FILE=$(find . -maxdepth 3 -type f -iname "default.xex" | head -n 1)
+          TOML_FILE=$(find . -maxdepth 3 -type f -iname "*.toml" | head -n 1)
+          if [ -n "$RECOMP_DIR" ] && [ -n "$XEX_FILE" ] && [ -n "$TOML_FILE" ]; then
+            cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-recomp
+            RECOMP_BIN=$(find build-recomp -type f -executable -iname "*XenonRecomp*" | head -n 1)
+            "$RECOMP_BIN" "$TOML_FILE"
+          fi
+
+      - name: Build Android APK
+        run: |
+          GRADLEW_PATH=$(find . -maxdepth 3 -type f -name "gradlew" | head -n 1)
+          GRADLEW_DIR=$(dirname "$GRADLEW_PATH")
+          cd "$GRADLEW_DIR"
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PES2017-Android-NoLSE
+          path: "**/build/outputs/apk/**/*.apk"
