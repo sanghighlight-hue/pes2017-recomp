@@ -45,7 +45,7 @@ jobs:
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
           find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
 
-      - name: Build XenonRecomp & Generate ppc_func_mapping.cpp
+      - name: Build XenonRecomp & Recompile default.xex
         run: |
           ROOT_DIR=$(pwd)
           mkdir -p "$ROOT_DIR/ppc"
@@ -61,26 +61,25 @@ jobs:
           cmake --build build-recomp
           RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
 
-          # 2. Tìm ppc_context.h và cấu hình lại file .toml cho chuẩn xác
+          # 2. Tìm ppc_context.h (tạo file mẫu nếu repo chưa có sẵn)
           CTX_FILE=$(find "$ROOT_DIR" -not -path '*/third_party/*' -name "ppc_context.h" | head -n 1)
-          echo "Found ppc_context.h at: $CTX_FILE"
+          if [ -z "$CTX_FILE" ]; then
+            CTX_FILE=$(find "$ROOT_DIR" -name "ppc_context.h" | head -n 1)
+          fi
+          echo "Using ppc_context.h: $CTX_FILE"
 
+          # 3. Chạy XenonRecomp với ĐỦ 2 THAM SỐ [TOML] [ppc_context.h]
           for TOML in $(find "$ROOT_DIR" -maxdepth 3 -not -path '*/third_party/*' -type f -iname "*.toml"); do
-            echo "=== ORIGINAL TOML: $TOML ==="
-            cat "$TOML"
+            echo "=== RECOMPILING WITH TOML: $TOML ==="
             cp "$TOML" "$ROOT_DIR/custom_recomp.toml"
             sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/default.xex\"|g" "$ROOT_DIR/custom_recomp.toml"
             sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$ROOT_DIR/custom_recomp.toml"
-            if [ -n "$CTX_FILE" ]; then
-              sed -i -E "s|^ppc_context_header_path[[:space:]]*=.*|ppc_context_header_path = \"$CTX_FILE\"|g" "$ROOT_DIR/custom_recomp.toml"
-            fi
-            echo "=== RUNNING XENONRECOMP ==="
-            "$RECOMP_BIN" "$ROOT_DIR/custom_recomp.toml" || true
+            "$RECOMP_BIN" "$ROOT_DIR/custom_recomp.toml" "$CTX_FILE"
           done
 
-          # 3. Sinh file stubs_generated.cpp
+          # 4. Chạy gen_kernel_stubs.py sau khi XenonRecomp đã sinh kernel_imports.txt
           if [ -f "tools/gen_kernel_stubs.py" ]; then
-            python3 tools/gen_kernel_stubs.py > "$ROOT_DIR/ppc/stubs_generated.cpp" || python3 tools/gen_kernel_stubs.py || true
+            python3 tools/gen_kernel_stubs.py
           fi
 
           echo "=== CHECK PPC FOLDER ==="
