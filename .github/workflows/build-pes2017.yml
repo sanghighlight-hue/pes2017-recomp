@@ -52,13 +52,21 @@ jobs:
       - name: Patch No-LSE & Anti-OOM (largeHeap)
         run: |
           grep -rlE "armv8\.2-a|\+lse|ARMV82" . | xargs -r sed -i 's/armv8\.2-a/armv8-a/g; s/+lse//g; s/ON)/OFF)/g'
-          sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive -O2 /g' build.sh || true
+          sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive /g' build.sh || true
           sed -i 's/<application/<application android:largeHeap="true"/g' android/app/src/main/AndroidManifest.xml || true
 
+      - name: Restore cached libpes17.so
+        id: cache-so
+        uses: actions/cache@v4
+        with:
+          path: build-android/libpes17.so
+          key: libpes17-no-lse-${{ github.sha }}
+
       - name: Build native library
+        if: steps.cache-so.outputs.cache-hit != 'true'
         run: |
           chmod +x build.sh
-          CMAKE_BUILD_PARALLEL_LEVEL=4 GAME=../GAME ./build.sh
+          GAME=../GAME ./build.sh
 
       - name: Build APK
         run: |
@@ -67,7 +75,7 @@ jobs:
           printf "sdk.dir=%s\nndk.dir=%s/ndk/28.2.13676358\n" "$ANDROID_HOME" "$ANDROID_HOME" > android/local.properties
           cd android
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -PprebuiltNative --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+          ./gradlew :app:assembleDebug -PprebuiltNative=src/main/jniLibs --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
