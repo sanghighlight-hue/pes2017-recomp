@@ -1,129 +1,75 @@
-name: Build PES 2017 Android (No LSE)
+name: Build PES 2017 (No LSE)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, master ]
+    inputs:
+      xex_url:
+        description: 'Direct link tai default.xex'
+        required: true
+        type: string
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    env:
+      ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+      ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
     steps:
-      - name: Checkout repository
+      - name: Add 8GB Swap to prevent OOM
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+
+      - name: Checkout repo
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Add 8GB Swap (Anti-OOM)
-        run: |
-          sudo fallocate -l 8G /swapfile2
-          sudo chmod 600 /swapfile2
-          sudo mkswap /swapfile2
-          sudo swapon /swapfile2
-          free -h
-
-
-      - name: Install build dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build clang lld python3 wget curl unzip git
+          sudo apt-get install -y cmake ninja-build clang python3 git unzip
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
           distribution: 'temurin'
+          java-version: '17'
 
-      - name: Install Android NDK 28 & CMake
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
+
+      - name: Download default.xex
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
+          mkdir -p ../GAME
+          curl -fL -A "Mozilla/5.0" "${{ inputs.xex_url }}" -o ../GAME/default.xex
+          head -c 4 ../GAME/default.xex | grep -q "XEX2" || (echo "Loi: Khong tai duoc file XEX2 chuan!" && exit 1)
 
-      - name: Download 31MB default.xex from Release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Patch No-LSE & Anti-OOM (largeHeap)
         run: |
-          mkdir -p pes
-          gh release download V1.0 -p "*default.xex*" -D pes/ --clobber || wget -O pes/default.xex "https://github.com"
+          grep -rlE "armv8\.2-a|\+lse|ARMV82" . | xargs -r sed -i 's/armv8\.2-a/armv8-a/g; s/+lse//g; s/ON)/OFF)/g'
+          sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive /g' build.sh || true
+          sed -i 's/<application/<application android:largeHeap="true"/g' android/app/src/main/AndroidManifest.xml || true
 
-      - name: Fetch Android dependencies
+      - name: Build native library
         run: |
-          if [ -f "android/fetch_deps.sh" ]; then
-            chmod +x android/fetch_deps.sh
-            ./android/fetch_deps.sh || true
-          fi
+          chmod +x build.sh
+          CMAKE_BUILD_PARALLEL_LEVEL=2 GAME=../GAME ./build.sh
 
-      - name: Disable LSE Atomics & Strip Debug Symbols (Fast Build)
+      - name: Build APK
         run: |
-          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/PES_ARMV82 ON/PES_ARMV82 OFF/g' {} +
-          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a+fp16+dotprod/-march=armv8-a -mno-outline-atomics -g0/g' {} +
-          find . -maxdepth 3 -type f \( -name "CMakeLists.txt" -o -name "*.cmake" -o -name "*.gradle*" \) -exec sed -i 's/-march=armv8.2-a/-march=armv8-a -mno-outline-atomics -g0/g' {} +
-          # Thêm -g0 vào CMakeLists.txt gốc để giảm 70% RAM và tăng tốc biên dịch gấp 3 lần
-          sed -i '1i add_compile_options(-g0)' CMakeLists.txt
-          find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"atomics"/"neon"/g' {} +
-          find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"asimddp"/"neon"/g' {} +
-          find . -maxdepth 5 -type f \( -name "*.java" -o -name "*.kt" \) -exec sed -i 's/"fphp"/"neon"/g' {} +
-
-      - name: Extract default.pe & Recompile default.xex
-        run: |
-          ROOT_DIR=$(pwd)
-          mkdir -p "$ROOT_DIR/ppc" "$ROOT_DIR/pes"
-
-          python3 tools/fetch_asset.py "$ROOT_DIR/pes/default.xex"
-
-          RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
-          cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_C_FLAGS="-Wno-error -Wno-format" \
-            -DCMAKE_CXX_FLAGS="-Wno-error -Wno-format"
-          cmake --build build-recomp
-          RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
-          ANALYSE_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonAnalyse*" | head -n 1)
-
-          MAIN_TOML=$(grep -rl "out_directory_path" config/ . --include="*.toml" --exclude-dir="third_party" | head -n 1)
-          TOML_DIR=$(dirname "$MAIN_TOML")
-          TOML_NAME=$(basename "$MAIN_TOML")
-          CTX_FILE=$(find "$ROOT_DIR" -name "ppc_context.h" | head -n 1)
-
-          if [ -n "$ANALYSE_BIN" ]; then
-            "$ANALYSE_BIN" "$ROOT_DIR/pes/default.xex" "$TOML_DIR/pes_switch_tables.toml" || true
-          fi
-          if [ -f "tools/trim_switch_tables.py" ]; then
-            python3 tools/trim_switch_tables.py || true
-          fi
-
-          sed -i -E "s|^file_path[[:space:]]*=.*|file_path = \"$ROOT_DIR/pes/default.xex\"|g" "$MAIN_TOML"
-          sed -i -E "s|^out_directory_path[[:space:]]*=.*|out_directory_path = \"$ROOT_DIR/ppc\"|g" "$MAIN_TOML"
-
-          (cd "$TOML_DIR" && "$RECOMP_BIN" "$TOML_NAME" "$CTX_FILE")
-
-          if [ -f "tools/xexinfo.py" ]; then
-            python3 tools/xexinfo.py "$ROOT_DIR/pes/default.xex" > "$ROOT_DIR/ppc/kernel_imports.txt" || true
-          fi
-          if [ -f "tools/gen_kernel_stubs.py" ]; then
-            python3 tools/gen_kernel_stubs.py || {
-              grep -oE '^[A-Za-z_][A-Za-z0-9_]+' "$ROOT_DIR/ppc/kernel_imports.txt" > "$ROOT_DIR/ppc/kernel_imports_clean.txt" || true
-              mv "$ROOT_DIR/ppc/kernel_imports_clean.txt" "$ROOT_DIR/ppc/kernel_imports.txt"
-              python3 tools/gen_kernel_stubs.py
-            }
-          fi
-
-      - name: Build Android APK
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: "3"
-          GRADLE_OPTS: "-Xmx3g"
-        run: |
-          GRADLEW_PATH=$(find . -maxdepth 3 -type f -name "gradlew" | head -n 1)
-          GRADLEW_DIR=$(dirname "$GRADLEW_PATH")
-          cd "$GRADLEW_DIR"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp build-android/*.so android/app/src/main/jniLibs/arm64-v8a/
+          cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --max-workers=3
+          ./gradlew :app:assembleDebug -PprebuiltNative --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PES2017-Android-NoLSE
-          path: "**/build/outputs/apk/**/*.apk"
+          name: pes2017-no-lse-apk
+          path: android/app/build/outputs/apk/debug/*.apk
