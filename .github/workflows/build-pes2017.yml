@@ -31,11 +31,14 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
-      - name: Download default.xex into pes/
+      - name: Download 31MB default.xex from Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p pes
-          wget -O pes/default.xex "https://github.com"
-          cp pes/default.xex default.xex
+          gh release download V1.0 -p "*default.xex*" -D pes/ --clobber || wget -O pes/default.xex "https://github.com"
+          ls -lh pes/default.xex
+          python3 -c 'print("Header:", open("pes/default.xex","rb").read(16))'
 
       - name: Fetch Android dependencies
         run: |
@@ -58,10 +61,10 @@ jobs:
           ROOT_DIR=$(pwd)
           mkdir -p "$ROOT_DIR/ppc" "$ROOT_DIR/pes"
 
-          echo "=== TOOLS/TITLE.PY ==="
-          cat tools/title.py || true
+          # 1. Giải nén pes/default.xex -> pes/default.pe
+          python3 tools/fetch_asset.py "$ROOT_DIR/pes/default.xex"
 
-          # 1. Build XenonRecomp & XenonAnalyse
+          # 2. Build XenonRecomp & XenonAnalyse
           RECOMP_DIR=$(find . -maxdepth 3 -type d -iname "*XenonRecomp*" | head -n 1)
           cmake -B build-recomp -S "$RECOMP_DIR" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -72,13 +75,6 @@ jobs:
           cmake --build build-recomp
           RECOMP_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonRecomp*" | head -n 1)
           ANALYSE_BIN=$(find "$ROOT_DIR/build-recomp" -type f -executable -iname "*XenonAnalyse*" | head -n 1)
-
-          # 2. Chạy script giải nén XEX -> PE của repo
-          for SCRIPT in tools/xexdump.py tools/xexinfo.py tools/fetch_asset.py; do
-            if [ -f "$SCRIPT" ]; then
-              python3 "$SCRIPT" "$ROOT_DIR/pes/default.xex" || python3 "$SCRIPT" || true
-            fi
-          done
 
           # 3. Sinh switch tables bằng XenonAnalyse + trim_switch_tables.py
           MAIN_TOML=$(grep -rl "out_directory_path" config/ . --include="*.toml" --exclude-dir="third_party" | head -n 1)
