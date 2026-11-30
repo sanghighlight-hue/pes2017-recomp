@@ -57,11 +57,8 @@ jobs:
           import glob, re
           for f in glob.glob("android/**/NativeBridge.kt", recursive=True):
               txt = open(f).read()
-              # Cat bo toan bo doan kiem tra CPU tu sau "if (loaded) return true" den truoc khoi "try {"
-              new_txt = re.sub(r"(if\s*\(loaded\)\s*return\s+true).*?(try\s*\{)", r"\1\n        \2", txt, count=1, flags=re.S)
+              new_txt = re.sub(r"(if\s*\(loaded\)\s*return\s+true).*?((?:return\s+)?try\s*\{)", r"\1\n        return try {", txt, count=1, flags=re.S)
               open(f, "w").write(new_txt)
-              print("=== PATCHED NativeBridge.kt ===")
-              print(new_txt)
           '
 
       - name: Restore cached libpes17.so
