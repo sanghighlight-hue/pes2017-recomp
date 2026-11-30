@@ -1,4 +1,4 @@
-Name: Build PES 2017 (No LSE + 2x Speed)
+name: Build PES 2017 (No LSE + 2x Speed)
 
 on:
   workflow_dispatch:
