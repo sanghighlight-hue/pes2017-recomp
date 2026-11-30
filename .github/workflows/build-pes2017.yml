@@ -49,7 +49,7 @@ jobs:
           curl -fL -A "Mozilla/5.0" "${{ inputs.xex_url }}" -o ../GAME/default.xex
           head -c 4 ../GAME/default.xex | grep -q "XEX2" || (echo "Loi: Khong tai duoc file XEX2 chuan!" && exit 1)
 
-      - name: Patch No-LSE & Bypass NativeBridge CPU Check
+      - name: Patch No-LSE & Remove NativeBridge CPU Check
         run: |
           grep -rlE "armv8\.2-a|\+lse|ARMV82" . | xargs -r sed -i 's/armv8\.2-a/armv8-a/g; s/+fp16+dotprod//g; s/+lse//g; s/ON)/OFF)/g'
           sed -i 's/-DCMAKE_CXX_FLAGS_RELEASE="/-DCMAKE_CXX_FLAGS_RELEASE="-march=armv8-a -mno-outline-atomics -fpermissive /g' build.sh || true
@@ -57,12 +57,11 @@ jobs:
           import glob, re
           for f in glob.glob("android/**/NativeBridge.kt", recursive=True):
               txt = open(f).read()
-              # Thay the kiem tra /proc/cpuinfo trong NativeBridge.kt de luon nap thang libpes17
-              txt = re.sub(r"if\s*\(\s*!hasLse\w*\s*\)\s*\{[^}]*return\s+false\s*\}", "", txt, flags=re.S)
-              txt = re.sub(r"val\s+missing\s*=.*", "val missing = emptyList<String>()", txt)
-              txt = txt.replace("lacks LSE atomics", "BYPASSED_LSE_CHECK")
-              open(f, "w").write(txt)
-              print("Patched NativeBridge.kt:", f)
+              # Cat bo toan bo doan kiem tra CPU tu sau "if (loaded) return true" den truoc khoi "try {"
+              new_txt = re.sub(r"(if\s*\(loaded\)\s*return\s+true).*?(try\s*\{)", r"\1\n        \2", txt, count=1, flags=re.S)
+              open(f, "w").write(new_txt)
+              print("=== PATCHED NativeBridge.kt ===")
+              print(new_txt)
           '
 
       - name: Restore cached libpes17.so
